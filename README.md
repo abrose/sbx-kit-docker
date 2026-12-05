@@ -1,8 +1,10 @@
 # sbx-kit-docker
 
 A schema 3 mixin layer of sbx-stack. It lets a sandbox on the base image `sbx-stack-base` pull Docker Hub images
-through one pull-through mirror on the Mac. Docker, Docker Compose and Testcontainers already run in every sbx
-sandbox; the kit adds the mirror, the network rules for Docker Hub, a disk warning, and instructions for the agent.
+through one pull-through mirror on the Mac, and pull directly from four other public registries: `mcr.microsoft.com`,
+`public.ecr.aws`, `ghcr.io` and `quay.io`. Docker, Docker Compose and Testcontainers already run in every sbx
+sandbox; the kit adds the mirror, the network rules for the registries, a disk warning, and instructions for the
+agent.
 
 ## What it does
 
@@ -64,8 +66,8 @@ A cold pull of `postgres:16-alpine` took 14 s through the mirror, a warm one 2 s
      The user setting `env.rememberHostCommands true` keeps the approval until the command changes. For creates
      with no terminal, leave the line out and start the mirror by hand.
 
-4. Allow the other registries of the project (`quay.io`, `ghcr.io`, a private registry) and the hosts that its
-   containers fetch data from at start, in the project file.
+4. A registry beyond the five of the kit (a private registry, for example) and the hosts that the containers of the
+   project fetch data from at start need a kit with rules for them: a project file holds no network rules of its own.
 
 ## The mirror script
 
@@ -95,6 +97,12 @@ Exit codes: 0 done, 1 failed, 2 usage. `--name` sets the name of the container a
 |---|---|---|
 | runtime | `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com`, `production.cloudflare.docker.com` | `GET`, `HEAD`: pulls work, a push gets 403 |
 | runtime | `localhost:<mirrorPort>`: the Mac's loopback port, reached at `host.docker.internal:<mirrorPort>` | all |
+| runtime | `mcr.microsoft.com`; `public.ecr.aws` and its layer host `d2glxqk2uabbnd.cloudfront.net`; `ghcr.io` and its layer host `pkg-containers.githubusercontent.com`; `quay.io` and its layer hosts `cdn.quay.io`, `cdn01.quay.io` to `cdn05.quay.io` | `GET`, `HEAD`: pulls work, a push is blocked |
+| runtime | `*.data.mcr.microsoft.com`: the layer hosts of MCR, one per region | all: sbx takes a wildcard host only in a rule without methods. A write there needs Microsoft's storage credentials |
+
+A pull asks the registry host for the manifest, then follows a redirect to the layer host for each layer. The rules
+name each layer host exactly, never a shared CDN such as `*.cloudfront.net`. When a registry moves its layers to a
+new host, a pull gets a 403 of the proxy: the agent reports it, and the kit needs a new rule.
 
 ## Limits
 
@@ -102,7 +110,8 @@ Exit codes: 0 done, 1 failed, 2 usage. `--name` sets the name of the container a
   (`docker daemon failed to start inside the sandbox`). No kit code runs before `dockerd`, so the kit cannot repair
   the file. The kit itself writes the file only as valid JSON, through a temporary file. The agent context tells the
   agent to run `dockerd --validate` after its own change. A sandbox in this state must be removed and created again.
-- Only Docker Hub images use the cache. Images of other registries pull directly in each new task.
+- Only Docker Hub images use the cache: the `registry-mirrors` setting of `dockerd` covers Docker Hub only. Images of
+  the other four registries pull directly in each new task.
 - A new sandbox starts with an empty image store: `sbx template save` does not keep `/var/lib/docker`. A warm pull
   of all images of a project still takes some seconds per image.
 - A container that fetches data at start (for example a virus scanner's signatures) fetches it in each new task.

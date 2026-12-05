@@ -3,7 +3,7 @@ schemaVersion: "3"
 displayName: Docker
 description: Docker and Compose in sbx-stack sandboxes, with Docker Hub images through a mirror on the Mac. Of use when the agent starts containers, pulls images, or a pull fails
 kind: mixin
-version: "0.1.0"
+version: "0.2.0"
 
 args:
   mirrorPort:
@@ -30,6 +30,25 @@ capabilities:
               - production.cloudflare.docker.com
             methods: [GET, HEAD]
           - hosts: ["localhost:${{ kit.args.mirrorPort }}"]
+          # Four public registries beside Docker Hub, each with the host its layers come from (a blob request
+          # redirects there). Pulls only: a push needs POST or PUT on the registry host.
+          - hosts:
+              - mcr.microsoft.com
+              - public.ecr.aws
+              - d2glxqk2uabbnd.cloudfront.net        # the one CloudFront host of ECR Public, never *.cloudfront.net
+              - ghcr.io
+              - pkg-containers.githubusercontent.com
+              - quay.io
+              - cdn.quay.io
+              - cdn01.quay.io
+              - cdn02.quay.io
+              - cdn03.quay.io
+              - cdn04.quay.io
+              - cdn05.quay.io
+            methods: [GET, HEAD]
+          # The layers of MCR come from <region>.data.mcr.microsoft.com. sbx takes a wildcard host only in an entry
+          # without methods, so every method is open on Microsoft's blob store; a write there needs its credentials.
+          - "*.data.mcr.microsoft.com"
 
   - type: com.docker.sandbox/agent-context@2
     config:
@@ -38,8 +57,9 @@ capabilities:
 
         - Docker and Docker Compose run in this sandbox. Testcontainers works too.
         - Docker Hub images come through a mirror on the Mac. When the mirror is down, pulls go to Docker Hub directly.
-        - Images of other registries need a network rule of the project. A 403 from the proxy means there is no rule:
-          report it, do not work around it.
+        - Pulls from `mcr.microsoft.com`, `public.ecr.aws`, `ghcr.io` and `quay.io` work too, directly, without the
+          mirror. Images of any other registry need a kit with a rule for it. A 403 from the proxy means there is no
+          rule: report it, do not work around it.
         - A container that downloads data at start (for example virus signatures) needs rules for its hosts too.
         - The image disk has the size of the sbx setting `sandbox.disk.dockerVolume`. Check `df -h /var/lib/docker`
           before you start a stack of containers and when a pull fails. `/var/log/sbx-docker.log` holds the disk

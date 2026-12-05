@@ -84,10 +84,17 @@ check "Compose starts a service with a published port" \
   'docker compose up -d --wait && curl -fsS -o /dev/null http://localhost:8080/'
 mac "the pull went through the check's mirror" \
   sh -c "curl -fsS http://127.0.0.1:$port/v2/_catalog | grep -q library/nginx"
+# The four public registries beside Docker Hub: each pull fetches the manifest from the registry host and the layers
+# from its layer host (F40).
+for image in mcr.microsoft.com/dotnet/runtime-deps:10.0 public.ecr.aws/docker/library/busybox:1 \
+  ghcr.io/containerd/busybox:latest quay.io/prometheus/busybox:latest; do
+  check "a pull from ${image%%/*} works" "timeout 300 docker pull -q $image"
+done
 
 # The policy log, entries of this run only. dockerd reached the mirror through the kit rule: its entry proves that the
-# log of this run is not empty. The Claude kit's own apt refresh is blocked in every sandbox (plain HTTP); every other
-# blocked host is a finding. This runs before the push, which must be blocked.
+# log of this run is not empty. The Claude kit's own apt refresh is blocked in every sandbox (plain HTTP, and with sbx
+# v0.55.0 its SRV lookup of the proxy, _http._tcp.gateway.docker.internal, also without this kit); every other blocked
+# host is a finding. This runs before the pushes, which must be blocked.
 policy=$(sbx policy log "$name" --json --limit 0 2>>"$log" || true)
 if jq -e --arg since "$since" --arg host "localhost:$port" \
   '[.allowed[]? | select(.last_seen[0:19] >= $since) | .host] | index($host) != null' <<<"$policy" >/dev/null 2>&1; then
@@ -96,7 +103,8 @@ else
   fail "the policy log of this run allowed the mirror port"
 fi
 blocked=$(jq -r --arg since "$since" '[.blocked[]? | select(.last_seen[0:19] >= $since) | .host
-  | select(. != "deb.debian.org:80" and . != "dhi.io:80")] | unique | join(" ")' <<<"$policy" 2>>"$log" || true)
+  | select(. != "deb.debian.org:80" and . != "dhi.io:80" and . != "_http._tcp.gateway.docker.internal")] | unique
+  | join(" ")' <<<"$policy" 2>>"$log" || true)
 if [ -z "$blocked" ]; then
   pass "the network policy blocks nothing the kit needs"
 else
@@ -106,6 +114,11 @@ fi
 check "a push to Docker Hub fails at the proxy" \
   'docker tag nginx:1-alpine docker.io/library/check-docker-push:x &&
    ! timeout 120 docker push docker.io/library/check-docker-push:x >/tmp/push.out 2>&1 && grep -q 403 /tmp/push.out'
+# An anonymous docker push to ghcr.io ends at the registry's own "denied" (a GET for the token), before any write, so
+# it proves nothing about the rule. The upload POST of a push, sent directly, gets the proxy's 403; ghcr.io itself
+# answers an anonymous POST with 401.
+check "a push upload to ghcr.io fails at the proxy" \
+  '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST https://ghcr.io/v2/check-docker/push/blobs/uploads/)" = 403 ]'
 
 for round in 1 2 3; do
   unchanged=$(count 'unchanged daemon.json')
