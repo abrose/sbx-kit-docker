@@ -44,10 +44,10 @@ A cold pull of `postgres:16-alpine` took 14 s through the mirror, a warm one 2 s
    ```yaml
    # sbxenv.yaml of a project
    kits:
-     - docker.io/docker/sbx-kit-claude:latest
+     - docker.io/sbx/claude:latest
      - git+https://github.com/OWNER/sbx-kit-docker.git   # newest commit of main; add #ref=<40-hex sha> to keep one
    sandboxOptions:
-     template: sbx-stack-base:0
+     template: sbx-stack-base:1
      pullPolicy: never
      skills: "off"
    ```
